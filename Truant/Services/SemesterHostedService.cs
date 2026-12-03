@@ -49,6 +49,12 @@ public class SemesterHostedService: BackgroundService
                 break;
             }
 
+            if (semesterSimulator.GetStudentState().DaysCompleted >= SemesterSimulator.SemesterLength)
+            {
+                lifetime.StopApplication();
+                break;
+            }
+
             await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
         }
     }

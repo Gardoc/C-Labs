@@ -149,6 +149,29 @@ public class SemesterRepository
         await transaction.CommitAsync(cancellationToken);
     }
 
+    public async Task CompleteSemesterAsync(long semesterId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+        const string sql = "UPDATE semesters SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = @semesterId AND status = 'in_progress';";
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("semesterId", semesterId);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+            throw new InvalidOperationException($"Семестр с ID {semesterId} не найден или уже завершён.");
+    }
+
+    public async Task UpdateRandomStateAsync(long semesterId, long randomState, CancellationToken cancellationToken = default)
+    {
+        await using var connection = connectionFactory.CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+        const string sql = "UPDATE semesters SET random_state = @randomState, updated_at = CURRENT_TIMESTAMP WHERE id = @semesterId;";
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("semesterId", semesterId);
+        command.Parameters.AddWithValue("randomState", randomState);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+            throw new InvalidOperationException($"Семестр с ID {semesterId} не найден.");
+    }
+
     // Получение информации о семестре
     public async Task<SemesterSnapshot?> GetSemesterAsync(long semesterId, CancellationToken cancellationToken = default)
     {
@@ -257,21 +280,22 @@ public class SemesterRepository
     }
 
     // Полная загрузка семестра
-    public async Task<SemesterSnapshot?> LoadSemesterAsync(long semesterId, CancellationToken cancellationToken = default)
+    public async Task<SemesterSnapshot?> LoadSemesterAsync(long semesterId, CancellationToken cancellationToken = default, bool includeLegacyTeachers = true)
     {
         SemesterSnapshot? snapshot = await GetSemesterAsync(semesterId, cancellationToken);
 
         if (snapshot == null)
             return null;
 
-        snapshot.Teachers = await GetTeachersAsync(semesterId, cancellationToken);
+        if (includeLegacyTeachers)
+            snapshot.Teachers = await GetTeachersAsync(semesterId, cancellationToken);
         snapshot.History = await GetHistoryAsync(semesterId, cancellationToken);
 
         return snapshot;
     }
 
     // Получение последнего незавершённого семестра
-    public async Task<SemesterSnapshot?> GetLatestUnfinishedSemesterAsync(CancellationToken cancellationToken = default)
+    public async Task<SemesterSnapshot?> GetLatestUnfinishedSemesterAsync(CancellationToken cancellationToken = default, bool includeLegacyTeachers = true)
     {
         await using var connection = connectionFactory.CreateConnection();
         await connection.OpenAsync(cancellationToken);
@@ -292,7 +316,7 @@ public class SemesterRepository
 
         long semesterId = (long)result;
 
-        return await LoadSemesterAsync(semesterId, cancellationToken);
+        return await LoadSemesterAsync(semesterId, cancellationToken, includeLegacyTeachers);
     }
 
     // Создание семестра вместе с преподавателями в одной транзакции

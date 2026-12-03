@@ -1,4 +1,5 @@
 ﻿namespace Truant.Teacher.Service.Models;
+
 public class TeacherConfiguration
 {
     public long SemesterId { get; set; }
