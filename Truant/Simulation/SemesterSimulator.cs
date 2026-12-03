@@ -1,5 +1,4 @@
 ﻿using Truant.Clients;
-using Truant.Contracts.History;
 using Truant.Contracts.Teacher;
 using Truant.Models;
 using Truant.Persistance;
@@ -9,27 +8,24 @@ namespace Truant.Simulation;
 
 public class SemesterSimulator
 {
+    public const int SemesterLength = 100;
     private RandomGenerator random;
-    private List<Teacher> teachers;
     private readonly StudentStrategy strategy;
     private StudentState studentState;
     private List<DayResult> history;
     private readonly SemesterRepository repository;
     private readonly TeacherServiceClient teacherServiceClient;
-    private readonly HistoryServiceClient historyServiceClient;
 
     private int currentDay;
     private long semesterId;
 
-    public SemesterSimulator(RandomGenerator random, StudentStrategy strategy, SemesterRepository repository, TeacherServiceClient teacherServiceClient, HistoryServiceClient historyServiceClient)
+    public SemesterSimulator(RandomGenerator random, StudentStrategy strategy, SemesterRepository repository, TeacherServiceClient teacherServiceClient)
     {
         this.random = random;
         this.strategy = strategy;
         this.repository = repository;
         this.teacherServiceClient = teacherServiceClient;
-        this.historyServiceClient = historyServiceClient;
 
-        teachers = new List<Teacher>();
         studentState = new StudentState();
         history = new List<DayResult>();
         currentDay = 0;
@@ -37,42 +33,21 @@ public class SemesterSimulator
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        teachers = TeacherGenerator.CreateTeachers(random);
-
-        Console.WriteLine("Преподаватели:");
-
-        foreach (Teacher teacher in teachers)
-        {
-            Console.WriteLine(
-                $"{teacher.Subject}: Правило = {teacher.Rule}, " +
-                $"A = {teacher.SubjectA}, B = {teacher.SubjectB}");
-        }
-
-        Console.WriteLine();
-
         studentState = new StudentState();
         history = new List<DayResult>();
         currentDay = 0;
 
-        semesterId = await repository.CreateSemesterWithTeachersAsync(studentState, currentDay, random.State, teachers, cancellationToken);
-
-        var configurations = teachers.Select(teacher =>
-            new TeacherConfigurationDto
-            {
-                Subject = teacher.Subject.ToString(),
-                Rule = ConvertRuleToInt(teacher.Rule),
-                SubjectA = teacher.SubjectA?.ToString(),
-                SubjectB = teacher.SubjectB?.ToString()
-            }).ToList();
-
-        await teacherServiceClient.SaveConfigurationsAsync(semesterId, configurations, cancellationToken);
+        semesterId = await repository.CreateSemesterAsync(studentState, currentDay, random.State, cancellationToken);
+        foreach (Subject subject in Enum.GetValues<Subject>())
+            await teacherServiceClient.InitializeAsync(semesterId, subject, random.NextSeed(), cancellationToken);
+        await repository.UpdateRandomStateAsync(semesterId, random.State, cancellationToken);
 
         Console.WriteLine($"Создан новый семестр. ID: {semesterId}");
     }
 
     public async Task ResumeAsync(long semesterId, CancellationToken cancellationToken = default)
     {
-        SemesterSnapshot? snapshot = await repository.LoadSemesterAsync(semesterId, cancellationToken);
+        SemesterSnapshot? snapshot = await repository.LoadSemesterAsync(semesterId, cancellationToken, includeLegacyTeachers: false);
 
         if (snapshot == null)
         {
@@ -88,7 +63,6 @@ public class SemesterSimulator
         currentDay = snapshot.CurrentDay;
 
         studentState = snapshot.Student;
-        teachers = snapshot.Teachers;
         history = snapshot.History;
 
         random = new RandomGenerator(unchecked((ulong)snapshot.RandomState));
@@ -96,7 +70,6 @@ public class SemesterSimulator
         Console.WriteLine("Семестр успешно восстановлен!");
         Console.WriteLine($"ID: {semesterId}");
         Console.WriteLine($"Продолжаем с дня: {currentDay + 1}");
-        Console.WriteLine($"Преподавателей: {teachers.Count}");
         Console.WriteLine($"Дней в истории: {history.Count}");
         Console.WriteLine();
     }
@@ -112,29 +85,24 @@ public class SemesterSimulator
 
         bool isExpelled = false;
 
-        foreach (Teacher teacher in teachers)
+        foreach (Subject subject in Enum.GetValues<Subject>())
         {
-            double? randomValue = teacher.Rule == TeacherRule.Random
-                ? random.NextDouble()
-                : null;
-
             var request = new AskTeacherRequest
             {
                 SemesterId = semesterId,
                 DayNumber = currentDay,
-                RandomValue = randomValue
             };
 
-            AskTeacherResponse response = await teacherServiceClient.AskAsync(request, teacher.Subject.ToString(), cancellationToken);
+            AskTeacherResponse response = await teacherServiceClient.AskAsync(request, subject, cancellationToken);
 
             bool willAsk = response.WasAsked;
 
-            today[teacher.Subject] = willAsk;
+            today[subject] = willAsk;
 
-            bool willAttend = decisions[teacher.Subject];
+            bool willAttend = decisions[subject];
 
             Console.WriteLine(
-                $"{teacher.Subject}: " +
+                $"{subject}: " +
                 $"студент {(willAttend ? "пришел" : "прогулял")}, " +
                 $"преподаватель {(willAsk ? "спросил" : "не спросил")}");
 
@@ -164,25 +132,17 @@ public class SemesterSimulator
         var dayResult = new DayResult(today);
         history.Add(dayResult);
 
-        var historyRequest = new SaveDayHistoryRequest
-        {
-            SemesterId = semesterId,
-            DayNumber = currentDay,
-            Results = today.Select(result =>
-                new SubjectAskResultDto
-                {
-                    Subject = result.Key.ToString(),
-                    WasAsked = result.Value
-                }).ToList()
-        };
-
-        await historyServiceClient.SaveDayAsync(historyRequest, cancellationToken);
-
         await repository.SaveDayAsync(semesterId, currentDay, studentState, dayResult, random.State, cancellationToken);
 
         if (isExpelled)
         {
             return false;
+        }
+
+        if (currentDay >= SemesterLength)
+        {
+            await repository.CompleteSemesterAsync(semesterId, cancellationToken);
+            Console.WriteLine("Семестр завершён.");
         }
 
         Console.WriteLine($"Удовольствие: {studentState.Pleasure}");
@@ -194,17 +154,6 @@ public class SemesterSimulator
         Console.WriteLine();
 
         return true;
-    }
-
-    private static int ConvertRuleToInt(TeacherRule rule)
-    {
-        return rule switch
-        {
-            TeacherRule.Random => 0,
-            TeacherRule.IfAskedYesterday => 1,
-            TeacherRule.IfAskedHistory => 2,
-            _ => throw new ArgumentOutOfRangeException(nameof(rule))
-        };
     }
 
     public StudentState GetStudentState()

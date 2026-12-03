@@ -13,26 +13,27 @@ var startupOptions = new SimulationStartupOptions();
 
 var builder = Host.CreateApplicationBuilder(args);
 
+builder.Configuration
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false);
+
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
 builder.Services.AddSingleton<RandomGenerator>();
 builder.Services.AddSingleton<StudentStrategy>();
 builder.Services.AddSingleton<SemesterSimulator>();
+builder.Services.AddSingleton<BatchSimulationRunner>();
 builder.Services.AddSingleton<SemesterRepository>();
-string teacherBaseUrl = builder.Configuration["TeacherService:BaseUrl"]
-?? throw new InvalidOperationException("Адрес Teacher Service не найден.");
-
-builder.Services.AddHttpClient<TeacherServiceClient>(client =>
+foreach (Subject subject in Enum.GetValues<Subject>())
 {
-    client.BaseAddress = new Uri(teacherBaseUrl.TrimEnd('/') + "/");
-});
-string historyBaseUrl = builder.Configuration["HistoryService:BaseUrl"]
-    ?? throw new InvalidOperationException("Адрес History Service не найден.");
-
-builder.Services.AddHttpClient<HistoryServiceClient>(client =>
-{
-    client.BaseAddress = new Uri(historyBaseUrl.TrimEnd('/') + "/");
-});
+    string url = builder.Configuration[$"TeacherServices:{subject}"]
+        ?? throw new InvalidOperationException($"Адрес преподавателя {subject} не найден.");
+    builder.Services.AddHttpClient($"teacher:{subject}", client =>
+    {
+        client.BaseAddress = new Uri(url.TrimEnd('/') + "/");
+    });
+}
+builder.Services.AddSingleton<TeacherServiceClient>();
 builder.Services.AddSingleton(startupOptions);
 
 builder.Services.AddSingleton(provider =>
@@ -54,7 +55,7 @@ using (var scope = host.Services.CreateScope())
 {
     var repository = scope.ServiceProvider.GetRequiredService<SemesterRepository>();
 
-    latestSemester = await repository.GetLatestUnfinishedSemesterAsync();
+    latestSemester = await repository.GetLatestUnfinishedSemesterAsync(includeLegacyTeachers: false);
 }
 
 Console.WriteLine("=================================");
@@ -75,6 +76,8 @@ else
     Console.WriteLine("2. Продолжить последний семестр (нет доступных)");
 }
 
+Console.WriteLine("3. Запустить 1000 симуляций по 100 дней");
+
 Console.WriteLine();
 
 while (true)
@@ -93,6 +96,22 @@ while (true)
         startupOptions.ResumeExisting = true;
         startupOptions.SemesterId = latestSemester.Id;
         break;
+    }
+
+    if (choice == "3")
+    {
+        var runner = host.Services.GetRequiredService<BatchSimulationRunner>();
+        var result = runner.Run();
+        Console.WriteLine();
+        Console.WriteLine($"Seed: {result.Seed}");
+        Console.WriteLine($"Завершено семестров: {result.Completed}/{result.Iterations} ({result.CompletionRate:P1})");
+        Console.WriteLine($"Среднее удовольствие: {result.AveragePleasure:F2}");
+        Console.WriteLine($"Минимальное удовольствие: {result.MinimumPleasure:F2}");
+        Console.WriteLine($"Максимальное удовольствие: {result.MaximumPleasure:F2}");
+        Console.WriteLine($"Среднее удовольствие за пройденный день: {result.AveragePleasurePerDay:F2}");
+        Console.WriteLine($"Среднее семестровое удовольствие за день: {result.AverageSemesterPleasurePerDay:F2}");
+        Console.WriteLine($"Среднее число пройденных дней: {result.AverageDaysCompleted:F2}/{result.Days}");
+        return;
     }
 
     Console.WriteLine("Некорректный выбор. Попробуйте ещё раз.");
