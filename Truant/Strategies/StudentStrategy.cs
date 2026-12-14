@@ -5,17 +5,18 @@ namespace Truant.Strategies;
 public class StudentStrategy
 {
     private readonly ITeacherPredictor predictor;
-    private double epsylon = 0.45;
-    private double expectedEpsylon = 0.1;
+    private readonly bool verbose;
+    private const double ConfidenceThreshold = 0.45;
+    private const double AttendProbabilityThreshold = 0.10;
 
-    public StudentStrategy() : this(new TeacherPredictor())
+    public StudentStrategy() : this(new TeacherPredictor(), true)
     {
-        
     }
 
-    public StudentStrategy(ITeacherPredictor predictor)
+    public StudentStrategy(ITeacherPredictor predictor, bool verbose = true)
     {
         this.predictor = predictor;
+        this.verbose = verbose;
     }
 
     public Dictionary<Subject, bool> Decide(List<DayResult> history)
@@ -40,23 +41,24 @@ public class StudentStrategy
         PredictionResult prediction = predictor.Predict(subject, history);
         double askprobability = prediction.AskProbability;
         double confidence = prediction.Confidence;
-        if (confidence < epsylon)
+        if (confidence < ConfidenceThreshold)
         {
-            Console.WriteLine(
-            $"    {subject}: " +
-            $"P(спросит) = {prediction.AskProbability:P1}, " +
-            $"уверенность = {confidence:P1} " +
-            $"-> ПРИЙТИ");
+            LogDecision(subject, prediction, "ПРИЙТИ");
             return true;
         }
 
+        bool attend = askprobability > AttendProbabilityThreshold;
+        LogDecision(subject, prediction, attend ? "ПРИЙТИ" : "ПРОГУЛЯТЬ");
+        return attend;
+    }
+
+    private void LogDecision(Subject subject, PredictionResult prediction, string decision)
+    {
+        if (!verbose)
+            return;
+
         Console.WriteLine(
-            $"    {subject}: " +
-            $"P(спросит) = {prediction.AskProbability:P1}, " +
-            $"уверенность = {confidence:P1} " +
-            $"-> ПРИЙТИ");
-
-        return askprobability > expectedEpsylon;
-
+            $"    {subject}: P(спросит) = {prediction.AskProbability:P1}, " +
+            $"уверенность = {prediction.Confidence:P1} -> {decision}");
     }
 }

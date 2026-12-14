@@ -29,11 +29,24 @@ public class HistoryController : ControllerBase
         return Ok(new { Message = "Результаты дня сохранены." });
     }
 
+    [HttpPost("queue")]
+    public async Task<IActionResult> Enqueue([FromBody] QueueHistoryRequest request, CancellationToken cancellationToken)
+    {
+        string[] subjects = ["Calculus", "LinearAlgebra", "DiscreteMath", "Programming", "Physics", "English"];
+        if (request.SemesterId <= 0 || request.DayNumber <= 0 || !subjects.Contains(request.Subject, StringComparer.Ordinal))
+            return BadRequest("Некорректное сообщение истории.");
+        await repository.EnqueueAsync(request, cancellationToken);
+        return Accepted();
+    }
+
     [HttpGet("{semesterId:long}/yesterday/{subject}")]
     public async Task<ActionResult<YesterdayHistoryResponse>> GetYesterday(long semesterId, string subject, [FromQuery] int dayNumber, CancellationToken cancellationToken)
     {
         if (semesterId <= 0 || dayNumber <= 0)
             return BadRequest("Некорректный ID семестра или номер дня.");
+
+        if (dayNumber > 1 && !await repository.WaitForResultAsync(semesterId, dayNumber - 1, subject, TimeSpan.FromSeconds(5), cancellationToken))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Результат предыдущего дня ещё обрабатывается.");
 
         var result = await repository.GetYesterdayAsync(semesterId, dayNumber, subject, cancellationToken);
 

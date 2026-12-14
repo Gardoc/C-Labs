@@ -1,30 +1,37 @@
-﻿using System.Net.Http.Json;
+using System.Net.Http.Json;
+using Microsoft.Extensions.Configuration;
 using Truant.Contracts.Teacher;
+using Truant.Models;
 
 namespace Truant.Clients;
-public class TeacherServiceClient
+
+public sealed class TeacherServiceClient
 {
-    private readonly HttpClient httpClient;
+    private readonly IHttpClientFactory clientFactory;
+    private readonly IReadOnlyDictionary<Subject, string> serviceNames;
 
-    public TeacherServiceClient(HttpClient httpClient)
+    public TeacherServiceClient(IHttpClientFactory clientFactory, IConfiguration configuration)
     {
-        this.httpClient = httpClient;
+        this.clientFactory = clientFactory;
+        serviceNames = Enum.GetValues<Subject>().ToDictionary(subject => subject, subject => configuration[$"TeacherServices:{subject}"] ?? throw new InvalidOperationException($"Адрес преподавателя {subject} не найден."));
     }
 
-    public async Task SaveConfigurationsAsync(long semesterId, List<TeacherConfigurationDto> configurations, CancellationToken cancellationToken = default)
+    public async Task InitializeAsync(long semesterId, Subject subject, long randomSeed, CancellationToken cancellationToken = default)
     {
-        var response = await httpClient.PostAsJsonAsync($"api/Teacher/{semesterId}/configurations", configurations, cancellationToken);
-
+        using var response = await GetClient(subject).PostAsJsonAsync("api/Teacher/session", new InitializeTeacherRequest { SemesterId = semesterId, RandomSeed = randomSeed }, cancellationToken);
         response.EnsureSuccessStatusCode();
     }
 
-    public async Task<AskTeacherResponse> AskAsync(AskTeacherRequest request, string subject, CancellationToken cancellationToken = default)
+    public async Task<AskTeacherResponse> AskAsync(AskTeacherRequest request, Subject subject, CancellationToken cancellationToken = default)
     {
-        var response = await httpClient.PostAsJsonAsync($"api/Teacher/{Uri.EscapeDataString(subject)}/ask", request, cancellationToken);
-
+        using var response = await GetClient(subject).PostAsJsonAsync("api/Teacher/ask", request, cancellationToken);
         response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<AskTeacherResponse>(cancellationToken: cancellationToken) ?? throw new InvalidOperationException($"Преподаватель {subject} вернул пустой ответ.");
+    }
 
-        return await response.Content.ReadFromJsonAsync<AskTeacherResponse>(cancellationToken: cancellationToken)
-            ?? throw new InvalidOperationException("Teacher Service вернул пустой ответ.");
+    private HttpClient GetClient(Subject subject)
+    {
+        if (!serviceNames.ContainsKey(subject)) throw new ArgumentOutOfRangeException(nameof(subject));
+        return clientFactory.CreateClient($"teacher:{subject}");
     }
 }

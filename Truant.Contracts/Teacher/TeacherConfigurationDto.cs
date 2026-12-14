@@ -1,4 +1,5 @@
 ﻿namespace Truant.Contracts.Teacher;
+
 public class TeacherConfigurationDto
 {
     public string Subject { get; set; } = string.Empty;

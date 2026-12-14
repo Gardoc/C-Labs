@@ -1,4 +1,4 @@
-@Truant.Teacher.Service_HostAddress = http://localhost:5219
+@Truant.Teacher.Service_HostAddress = http://localhost:5026
 
 GET {{Truant.Teacher.Service_HostAddress}}/weatherforecast/
 Accept: application/json
